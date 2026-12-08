@@ -26,12 +26,17 @@ export class CharacterSelectUI {
   private top20: LeaderboardEntry[] = [];
   private lbSource: 'server' | 'local' = 'local';
   private savedRun: SoloSaveData | null = null;
+  private isDraggingShowcase = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
 
   constructor(
     private readonly uiRoot: HTMLElement,
     private readonly classes: CharacterClassDefinition[],
     private readonly callbacks: {
       onPreviewClass: (def: CharacterClassDefinition) => void;
+      onShowcaseOrbit: (deltaYaw: number, deltaPitch: number) => void;
+      onShowcaseZoom: (delta: number) => void;
       onStartSolo: (def: CharacterClassDefinition, playerName: string, difficulty: DifficultyId) => void;
       onContinueSolo: (save: SoloSaveData) => void;
       onClearSoloSave: () => void;
@@ -52,7 +57,53 @@ export class CharacterSelectUI {
     this.container = document.createElement('div');
     this.container.className = 'select-overlay';
     this.uiRoot.appendChild(this.container);
+    this.bindShowcaseCameraInteractions();
     this.render();
+  }
+
+  /** 首頁空白展示區支援滑鼠左／右鍵拖曳旋轉角色與滾輪放大縮小 */
+  private bindShowcaseCameraInteractions(): void {
+    const isInteractivePanel = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      return Boolean(
+        target.closest('.leaderboard-panel, .class-detail-panel, .class-card, button, input'),
+      );
+    };
+
+    this.container.addEventListener('mousedown', (e) => {
+      if (isInteractivePanel(e.target)) return;
+      if (e.button !== 0 && e.button !== 2) return;
+      this.isDraggingShowcase = true;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.isDraggingShowcase) return;
+      const dx = e.clientX - this.lastDragX;
+      const dy = e.clientY - this.lastDragY;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+      this.callbacks.onShowcaseOrbit(-dx * 0.0085, dy * 0.006);
+    });
+
+    window.addEventListener('mouseup', () => {
+      this.isDraggingShowcase = false;
+    });
+
+    this.container.addEventListener(
+      'wheel',
+      (e) => {
+        if (isInteractivePanel(e.target)) return;
+        e.preventDefault();
+        this.callbacks.onShowcaseZoom(e.deltaY > 0 ? 0.42 : -0.42);
+      },
+      { passive: false },
+    );
+
+    this.container.addEventListener('contextmenu', (e) => {
+      if (!isInteractivePanel(e.target)) e.preventDefault();
+    });
   }
 
   public getPlayerName(): string {
@@ -89,7 +140,7 @@ export class CharacterSelectUI {
     this.container.innerHTML = `
       <div class="select-header">
         <h1 class="select-title">VALKYRIE HORDE 3D</h1>
-        <p class="select-subtitle">無限自動生成關卡 ・ 每波專屬領域 Boss ・ 多人即時組隊割草 ・ 支援 .VRM / .GLB 換裝</p>
+        <p class="select-subtitle">無限自動生成關卡 ・ 40 棟可破壞城區 ・ 多人組隊割草 ｜ 🖱️ 拖曳背景可 360° 旋轉角色、滾輪放大縮小</p>
       </div>
 
       <div class="select-workspace">

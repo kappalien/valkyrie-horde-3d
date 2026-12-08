@@ -47,7 +47,15 @@ export class GameEngine {
 
   private shakeIntensity = 0;
   private shakeDecay = 3.8;
-  private showcaseAngle = 0;
+
+  // 首頁選角展示手動控制參數（不自動旋轉，預設拉近放大）
+  private showcaseYaw = 0;
+  private desiredShowcaseYaw = 0;
+  private showcasePitch = 0.14;
+  private desiredShowcasePitch = 0.14;
+  private showcaseDistance = 3.1;
+  private desiredShowcaseDistance = 3.1;
+
   public mode: 'select' | 'play' = 'select';
 
   constructor(canvas: HTMLCanvasElement) {
@@ -114,6 +122,32 @@ export class GameEngine {
     window.addEventListener('resize', this.handleResize);
   }
 
+  /** 首頁選角展示：手動旋轉角色視角（水平 360° + 俯仰微調） */
+  public adjustShowcaseOrbit(deltaYaw: number, deltaPitch = 0): void {
+    this.desiredShowcaseYaw += deltaYaw;
+    this.desiredShowcasePitch = THREE.MathUtils.clamp(
+      this.desiredShowcasePitch + deltaPitch,
+      -0.25,
+      0.75,
+    );
+  }
+
+  /** 首頁選角展示：滾輪平滑放大縮小（1.4m 近距特寫 ~ 6.8m 全身景） */
+  public adjustShowcaseZoom(delta: number): void {
+    this.desiredShowcaseDistance = THREE.MathUtils.clamp(
+      this.desiredShowcaseDistance + delta,
+      1.4,
+      6.8,
+    );
+  }
+
+  /** 重置首頁展示視角回預設近景正面 */
+  public resetShowcaseCamera(): void {
+    this.desiredShowcaseYaw = 0;
+    this.desiredShowcasePitch = 0.14;
+    this.desiredShowcaseDistance = 3.1;
+  }
+
   /** 縮放攝影機距離（delta > 0 拉遠，delta < 0 放大拉近） */
   public adjustZoom(delta: number): void {
     this.desiredDistance = THREE.MathUtils.clamp(this.desiredDistance + delta, 9.5, 46);
@@ -162,17 +196,27 @@ export class GameEngine {
 
   public updateCamera(dt: number, focusPos: THREE.Vector3): void {
     if (this.mode === 'select') {
-      this.showcaseAngle += dt * 0.28;
-      const radius = 5.4;
+      const smooth = 1 - Math.exp(-10 * dt);
+      this.showcaseYaw += (this.desiredShowcaseYaw - this.showcaseYaw) * smooth;
+      this.showcasePitch += (this.desiredShowcasePitch - this.showcasePitch) * smooth;
+      this.showcaseDistance += (this.desiredShowcaseDistance - this.showcaseDistance) * smooth;
+
+      // 拉近特寫時自動將焦點微抬至上半身／臉部，拉遠時對準全身中心
+      const zoomT = THREE.MathUtils.clamp((this.showcaseDistance - 1.4) / (6.8 - 1.4), 0, 1);
+      const lookY = THREE.MathUtils.lerp(1.38, 0.96, zoomT);
+
+      const horiz = Math.cos(this.showcasePitch) * this.showcaseDistance;
+      const vert = Math.sin(this.showcasePitch) * this.showcaseDistance;
       const desiredPos = new THREE.Vector3(
-        focusPos.x + Math.sin(this.showcaseAngle) * radius,
-        focusPos.y + 2.35,
-        focusPos.z + Math.cos(this.showcaseAngle) * radius,
+        focusPos.x + Math.sin(this.showcaseYaw) * horiz,
+        Math.max(0.35, focusPos.y + lookY + vert),
+        focusPos.z + Math.cos(this.showcaseYaw) * horiz,
       );
-      this.camera.position.lerp(desiredPos, Math.min(1, dt * 6));
+
+      this.camera.position.lerp(desiredPos, Math.min(1, dt * 12));
       this.cameraTarget.lerp(
-        new THREE.Vector3(focusPos.x, focusPos.y + 1.15, focusPos.z),
-        Math.min(1, dt * 8),
+        new THREE.Vector3(focusPos.x, focusPos.y + lookY, focusPos.z),
+        Math.min(1, dt * 12),
       );
       this.camera.lookAt(this.cameraTarget);
     } else {

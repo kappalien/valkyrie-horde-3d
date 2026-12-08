@@ -197,6 +197,8 @@ class ValkyrieHordeGame {
 
     this.selectUI = new CharacterSelectUI(uiLayer, allClasses, {
       onPreviewClass: (def) => this.previewHero(def),
+      onShowcaseOrbit: (dyaw, dpitch) => this.engine.adjustShowcaseOrbit(dyaw, dpitch),
+      onShowcaseZoom: (delta) => this.engine.adjustShowcaseZoom(delta),
       onStartSolo: (def, name, diff) => this.startSoloBattle(def, name, diff),
       onContinueSolo: (save) => this.continueSoloBattle(save),
       onClearSoloSave: () => SaveGameService.clear(),

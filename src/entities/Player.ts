@@ -259,8 +259,9 @@ export class Player {
     this.animTime += dt;
     if (!this.rig) return;
     this.rig.root.visible = true;
-    this.rig.root.position.set(0, Math.sin(this.animTime * 2.2) * 0.04, 0);
-    this.rig.root.rotation.y = Math.sin(this.animTime * 0.7) * 0.35;
+    this.rig.root.position.set(0, 0, 0);
+    // 停止自動左右搖擺，保持穩定正面供玩家自由拖曳檢視
+    this.rig.root.rotation.y = 0;
 
     if (this.rig.updatePose) {
       this.rig.updatePose({
