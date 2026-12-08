@@ -1,7 +1,32 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import {
+  createVRMAnimationClip,
+  VRMAnimationLoaderPlugin,
+  type VRMAnimation,
+} from '@pixiv/three-vrm-animation';
 import type { CharacterModelRig, CharacterPoseState } from './types';
+
+let cachedBattleReadyAnim: Promise<VRMAnimation | null> | null = null;
+
+/** 載入並快取公用「戰鬥準備.vrma」標準 VRM 動作（全角色共用） */
+function loadBattleReadyVRMA(): Promise<VRMAnimation | null> {
+  if (!cachedBattleReadyAnim) {
+    cachedBattleReadyAnim = (async () => {
+      try {
+        const animLoader = new GLTFLoader();
+        animLoader.register((parser) => new VRMAnimationLoaderPlugin(parser));
+        const gltf = await animLoader.loadAsync('/animations/battle-ready.vrma');
+        const list = gltf.userData.vrmAnimations as VRMAnimation[] | undefined;
+        return list && list.length > 0 ? list[0] : null;
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return cachedBattleReadyAnim;
+}
 
 export interface CustomModelEntry {
   url: string;
@@ -275,10 +300,53 @@ export async function loadExternalCharacterRig(
     if (rHand && rWeapon) rHand.add(rWeapon);
     if (lHand && lWeapon) lHand.add(lWeapon);
 
-    // 方案一：標準 Humanoid 骨骼動作驅動函式
+    // 載入「戰鬥準備.vrma」作為首頁 3D 展示與站立待機動作（所有 VRM 女角通用！）
+    let vrmMixer: THREE.AnimationMixer | null = null;
+    let idleAction: THREE.AnimationAction | null = null;
+    const vrmAnim = await loadBattleReadyVRMA();
+    if (vrmAnim) {
+      try {
+        const clip = createVRMAnimationClip(vrmAnim, vrm);
+        vrmMixer = new THREE.AnimationMixer(vrm.scene);
+        idleAction = vrmMixer.clipAction(clip);
+        idleAction.setLoop(THREE.LoopRepeat, Infinity);
+        idleAction.play();
+      } catch {
+        vrmMixer = null;
+        idleAction = null;
+      }
+    }
+
+    let wasUsingVrma = false;
+
+    // 混合方案：首頁與站立待機使用「戰鬥準備.vrma」，奔跑與施放技能使用修正後的標準 Humanoid 骨架驅動
     const updatePose = (pose: CharacterPoseState): void => {
       const h = vrm.humanoid;
-      if (h) {
+      const shouldUseVrmaIdle =
+        Boolean(vrmMixer && idleAction) &&
+        (pose.isShowcase || (!pose.isMoving && pose.attackTimer <= 0));
+
+      if (shouldUseVrmaIdle && vrmMixer && idleAction) {
+        if (!wasUsingVrma) {
+          wasUsingVrma = true;
+          vrm.humanoid?.resetNormalizedPose();
+          idleAction.reset().play();
+        }
+        vrmMixer.update(pose.dt);
+        // 鎖定 hips 水平座標於原地，保留真實重心起伏與全身戰鬥準備姿態
+        const hips = h?.getNormalizedBoneNode('hips');
+        if (hips) {
+          hips.position.x = 0;
+          hips.position.z = 0;
+        }
+        bodyGroup.rotation.y *= 0.85;
+        bodyGroup.position.y = 0;
+      } else if (h) {
+        if (wasUsingVrma) {
+          wasUsingVrma = false;
+          h.resetNormalizedPose();
+        }
+
         const spine = h.getNormalizedBoneNode('spine');
         const chest = h.getNormalizedBoneNode('chest');
         const head = h.getNormalizedBoneNode('head');
@@ -291,69 +359,69 @@ export async function loadExternalCharacterRig(
         const lLowerLeg = h.getNormalizedBoneNode('leftLowerLeg');
         const rLowerLeg = h.getNormalizedBoneNode('rightLowerLeg');
 
-        // 1. 基礎待機姿勢（消除 T-Pose，雙臂自然垂落並微彎）
-        const breath = Math.sin(pose.time * 2.6) * 0.035;
-        if (spine) spine.rotation.set(0.04 + breath, 0, 0);
+        // 1. 基礎待機姿勢（修正 Z 軸正負號：左臂負 Z、右臂正 Z 才會自然垂放！）
+        const breath = Math.sin(pose.time * 2.6) * 0.03;
+        if (spine) spine.rotation.set(0.05 + breath, 0, 0);
         if (chest) chest.rotation.set(breath, 0, 0);
-        if (head) head.rotation.set(0, Math.sin(pose.time * 0.9) * 0.06, 0);
+        if (head) head.rotation.set(0, Math.sin(pose.time * 0.9) * 0.05, 0);
 
-        if (lUpperArm) lUpperArm.rotation.set(0.08, 0, 1.12);
-        if (rUpperArm) rUpperArm.rotation.set(0.08, 0, -1.12);
-        if (lLowerArm) lLowerArm.rotation.set(0, 0.22, 0.12);
-        if (rLowerArm) rLowerArm.rotation.set(0, -0.22, -0.12);
+        if (lUpperArm) lUpperArm.rotation.set(-0.08, 0, -1.16);
+        if (rUpperArm) rUpperArm.rotation.set(-0.08, 0, 1.16);
+        if (lLowerArm) lLowerArm.rotation.set(0, 0.24, -0.1);
+        if (rLowerArm) rLowerArm.rotation.set(0, -0.24, 0.1);
 
         // 2. 奔跑腿部與上半身擺動
         if (pose.isMoving && !pose.isShowcase) {
           const s = Math.sin(pose.walkCycle);
           const c = Math.cos(pose.walkCycle);
-          if (lUpperLeg) lUpperLeg.rotation.set(s * 0.72, 0, 0);
-          if (rUpperLeg) rUpperLeg.rotation.set(-s * 0.72, 0, 0);
-          if (lLowerLeg) lLowerLeg.rotation.set(Math.max(0, -c * 0.85), 0, 0);
-          if (rLowerLeg) rLowerLeg.rotation.set(Math.max(0, c * 0.85), 0, 0);
+          if (lUpperLeg) lUpperLeg.rotation.set(-s * 0.72, 0, 0);
+          if (rUpperLeg) rUpperLeg.rotation.set(s * 0.72, 0, 0);
+          if (lLowerLeg) lLowerLeg.rotation.set(Math.max(0, c * 0.85), 0, 0);
+          if (rLowerLeg) rLowerLeg.rotation.set(Math.max(0, -c * 0.85), 0, 0);
           if (spine) spine.rotation.x = 0.16;
-          if (lUpperArm) lUpperArm.rotation.x = -s * 0.55;
-          if (rUpperArm) rUpperArm.rotation.x = s * 0.55;
+          if (lUpperArm) lUpperArm.rotation.x = s * 0.52;
+          if (rUpperArm) rUpperArm.rotation.x = -s * 0.52;
           bodyGroup.position.y = Math.abs(c) * 0.08;
         } else {
-          if (lUpperLeg) lUpperLeg.rotation.set(0, 0, 0.04);
-          if (rUpperLeg) rUpperLeg.rotation.set(0, 0, -0.04);
+          if (lUpperLeg) lUpperLeg.rotation.set(0, 0, -0.04);
+          if (rUpperLeg) rUpperLeg.rotation.set(0, 0, 0.04);
           if (lLowerLeg) lLowerLeg.rotation.set(0.04, 0, 0);
           if (rLowerLeg) rLowerLeg.rotation.set(0.04, 0, 0);
           bodyGroup.position.y = Math.sin(pose.time * 2.5) * 0.025;
         }
 
-        // 3. 職業專屬技能施放動作
+        // 3. 職業專屬技能施放動作（修正後 Z 軸方向）
         if (pose.attackTimer > 0 && !pose.isShowcase) {
           const p = 1 - pose.attackTimer / Math.max(0.05, pose.attackDuration);
           if (pose.attackStyle === 'spin') {
             bodyGroup.rotation.y += pose.dt * 23;
-            if (lUpperArm) lUpperArm.rotation.set(0, 0, 0.15);
-            if (rUpperArm) rUpperArm.rotation.set(0, 0, -0.15);
-            if (lLowerArm) lLowerArm.rotation.set(0, 0, 0);
-            if (rLowerArm) rLowerArm.rotation.set(0, 0, 0);
+            if (lUpperArm) lUpperArm.rotation.set(0, 0, -0.18);
+            if (rUpperArm) rUpperArm.rotation.set(0, 0, 0.18);
+            if (lLowerArm) lLowerArm.rotation.set(0, 0.12, 0);
+            if (rLowerArm) rLowerArm.rotation.set(0, -0.12, 0);
           } else if (pose.attackStyle === 'slash') {
             const dir = pose.comboStep % 2 === 0 ? 1 : -1;
             const swing = Math.sin(p * Math.PI);
             if (spine) spine.rotation.y = dir * (p * 1.15 - 0.55);
-            if (rUpperArm) rUpperArm.rotation.set(-1.35 + p * 1.7, dir * 0.4, -0.45);
-            if (lUpperArm) lUpperArm.rotation.set(-0.9 - swing * 0.7, -dir * 0.3, 0.45);
-            if (rLowerArm) rLowerArm.rotation.set(-0.35, -0.3, 0);
-            if (lLowerArm) lLowerArm.rotation.set(-0.35, 0.3, 0);
+            if (rUpperArm) rUpperArm.rotation.set(-1.15 + p * 1.45, dir * 0.35, 0.72);
+            if (lUpperArm) lUpperArm.rotation.set(-0.75 - swing * 0.65, -dir * 0.3, -0.72);
+            if (rLowerArm) rLowerArm.rotation.set(-0.25, -0.45, 0);
+            if (lLowerArm) lLowerArm.rotation.set(-0.25, 0.45, 0);
           } else if (pose.attackStyle === 'shoot') {
             if (spine) spine.rotation.y = 0.55;
-            if (lUpperArm) lUpperArm.rotation.set(-1.45, 0.15, 0.15);
-            if (lLowerArm) lLowerArm.rotation.set(0, 0.08, 0);
+            if (lUpperArm) lUpperArm.rotation.set(-1.35, 0.12, -0.42);
+            if (lLowerArm) lLowerArm.rotation.set(0, 0.1, 0);
             const draw = Math.sin(Math.min(1, p * 2.2) * Math.PI);
-            if (rUpperArm) rUpperArm.rotation.set(-1.35, -0.35, -0.35);
-            if (rLowerArm) rLowerArm.rotation.set(-0.3, -1.25 * draw - 0.3, 0);
+            if (rUpperArm) rUpperArm.rotation.set(-1.25, -0.35, 0.55);
+            if (rLowerArm) rLowerArm.rotation.set(-0.25, -1.15 * draw - 0.3, 0);
           } else {
-            // cast 法師詠唱施法
+            // cast 法師前推施法
             const surge = Math.sin(p * Math.PI);
-            if (spine) spine.rotation.x = -0.12 * surge;
-            if (rUpperArm) rUpperArm.rotation.set(-1.75 - surge * 0.35, 0, -0.3);
-            if (rLowerArm) rLowerArm.rotation.set(-0.2, -0.25, 0);
-            if (lUpperArm) lUpperArm.rotation.set(-1.15, 0.2, 0.45);
-            if (lLowerArm) lLowerArm.rotation.set(-0.25, 0.4, 0);
+            if (spine) spine.rotation.x = -0.1 * surge;
+            if (rUpperArm) rUpperArm.rotation.set(-1.35 - surge * 0.32, 0, 0.55);
+            if (rLowerArm) rLowerArm.rotation.set(-0.18, -0.35, 0);
+            if (lUpperArm) lUpperArm.rotation.set(-0.95, 0.2, -0.68);
+            if (lLowerArm) lLowerArm.rotation.set(-0.2, 0.45, 0);
           }
         } else {
           bodyGroup.rotation.y *= 0.82;
@@ -366,7 +434,7 @@ export async function loadExternalCharacterRig(
         const blinkCycle = pose.time % 4.2;
         const blinkVal = blinkCycle > 4.02 ? Math.sin(((blinkCycle - 4.02) / 0.18) * Math.PI) : 0;
         expr.setValue('blink', blinkVal);
-        expr.setValue('happy', pose.isShowcase ? 0.55 : 0);
+        expr.setValue('happy', pose.isShowcase ? 0.45 : 0);
         expr.setValue('angry', pose.attackTimer > 0 && !pose.isShowcase ? 0.7 : 0);
         expr.setValue('surprised', pose.isHurt ? 0.85 : 0);
       }
@@ -386,6 +454,7 @@ export async function loadExternalCharacterRig(
       weaponGroup,
       updatePose,
       dispose: () => {
+        vrmMixer?.stopAllAction();
         VRMUtils.deepDispose(vrm.scene);
       },
     };

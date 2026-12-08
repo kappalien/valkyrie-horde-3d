@@ -559,6 +559,7 @@ const MIME = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.vrm': 'application/octet-stream',
+  '.vrma': 'application/octet-stream',
   '.glb': 'model/gltf-binary',
 };
 
