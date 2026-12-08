@@ -1,6 +1,6 @@
 # Valkyrie Horde 3D
 
-使用 **Three.js + TypeScript + Vite + @pixiv/three-vrm + WebSocket** 打造的 3D 開放式多人割草動作 RPG 遊戲。
+使用 **Three.js + TypeScript + Vite + @pixiv/three-vrm + WebSocket** 打造的 3D 開放式多人割草動作遊戲（3D Hack-and-Slash / Horde Action）。
 
 ## 遊戲畫面預覽
 
