@@ -169,10 +169,10 @@ export class HUD {
 
       <div class="combo-box" id="hud-combo-box">
         <div class="combo-aura"></div>
-        <div class="combo-rank" id="hud-combo-rank">RAMPAGE!</div>
+        <div class="combo-rank" id="hud-combo-rank">鋒芒畢露！</div>
         <div class="combo-count-row">
           <div class="combo-count" id="hud-combo-count">0</div>
-          <div class="combo-label">HITS</div>
+          <div class="combo-label">連擊</div>
         </div>
         <div class="combo-fuse-track">
           <div class="combo-fuse-fill" id="hud-combo-fuse"></div>
@@ -401,38 +401,38 @@ export class HUD {
 
       // 7 段高難度狂暴連擊稱號與門檻（最高 20,000 連擊封神）
       let tierClass = 'tier-1';
-      let rankTitle = 'RAMPAGE!';
+      let rankTitle = '鋒芒畢露！';
       let nextGoal: number | null = 200;
 
       if (combo >= 20000) {
         tierClass = 'tier-7';
-        rankTitle = '👑 GODLIKE ANNIHILATION';
+        rankTitle = '👑 神域殲滅・萬斬封神';
         nextGoal = null;
       } else if (combo >= 12000) {
         tierClass = 'tier-6';
-        rankTitle = '☄️ EXTINCTION OVERDRIVE';
+        rankTitle = '☄️ 滅世超載・絕境收割';
         nextGoal = 20000;
       } else if (combo >= 6000) {
         tierClass = 'tier-5';
-        rankTitle = '🔥 APOCALYPSE!!!!!';
+        rankTitle = '🔥 煉獄災厄！！！！！';
         nextGoal = 12000;
       } else if (combo >= 2500) {
         tierClass = 'tier-4';
-        rankTitle = '💀 MASSACRE!!!!';
+        rankTitle = '💀 屠戮修羅！！！！';
         nextGoal = 6000;
       } else if (combo >= 800) {
         tierClass = 'tier-3';
-        rankTitle = '⚡ SAVAGE!!!';
+        rankTitle = '⚡ 狂暴無雙！！！';
         nextGoal = 2500;
       } else if (combo >= 200) {
         tierClass = 'tier-2';
-        rankTitle = '🩸 BRUTAL!!';
+        rankTitle = '🩸 血戰狂飆！！';
         nextGoal = 800;
       }
 
       this.comboRankEl.textContent = rankTitle;
       this.comboNextEl.textContent = nextGoal
-        ? `距下段位還差 ${(nextGoal - combo).toLocaleString('en-US')} HITS`
+        ? `距下段位還差 ${(nextGoal - combo).toLocaleString('en-US')} 連擊`
         : '★ 20,000 連擊狂暴神域達成 ★';
       this.comboBox.classList.remove(
         'tier-1',
