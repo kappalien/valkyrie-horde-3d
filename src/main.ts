@@ -2,6 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { CharacterRegistry } from './characters/CharacterRegistry';
 import { CustomModelStore } from './characters/ExternalModelLoader';
+import { PortraitRenderer } from './characters/PortraitRenderer';
 import type { CharacterClassDefinition, SkillContext } from './characters/types';
 import { AudioSynth } from './core/AudioSynth';
 import { getDifficultyConfig, type DifficultyConfig, type DifficultyId } from './core/Difficulty';
@@ -17,6 +18,7 @@ import { SaveGameService, type SoloSaveData } from './services/SaveGameService';
 import { CharacterSelectUI } from './ui/CharacterSelectUI';
 import { DamageNumbers } from './ui/DamageNumbers';
 import { HUD } from './ui/HUD';
+import { LobbyWaitingUI } from './ui/LobbyWaitingUI';
 import { ProjectileManager } from './vfx/ProjectileManager';
 import { SkillshotIndicator } from './vfx/SkillshotIndicator';
 import { VFXManager } from './vfx/VFXManager';
@@ -44,15 +46,17 @@ class ValkyrieHordeGame {
   private readonly loot: LootManager;
   private readonly remotePlayers: RemotePlayerManager;
   private readonly mpClient: MultiplayerClient;
+  private readonly portraitRenderer: PortraitRenderer;
   private readonly damageNumbers: DamageNumbers;
   private readonly selectUI: CharacterSelectUI;
+  private readonly lobbyUI: LobbyWaitingUI;
   private readonly hud: HUD;
 
   private readonly scheduledActions: ScheduledAction[] = [];
   private readonly moveVec = new THREE.Vector3();
   private readonly aimWorld = new THREE.Vector3();
 
-  private state: 'select' | 'play' | 'gameover' = 'select';
+  private state: 'select' | 'lobby' | 'play' | 'gameover' = 'select';
   private playMode: 'solo' | 'coop' = 'solo';
   private difficulty: DifficultyConfig = getDifficultyConfig('hard');
   private playerName = '無名戰姬';
@@ -82,12 +86,28 @@ class ValkyrieHordeGame {
     this.enemies = new EnemyManager(this.engine.scene);
     this.loot = new LootManager(this.engine.scene);
     this.remotePlayers = new RemotePlayerManager(this.engine.scene);
+    this.portraitRenderer = new PortraitRenderer();
     this.damageNumbers = new DamageNumbers(damageCanvas);
 
     this.mpClient = new MultiplayerClient({
       onJoinedRoom: (info) => {
         this.applyDifficulty(info.difficulty);
         this.map.generateStage(info.stage, info.stageSeed);
+      },
+      onLobbyState: (lobbyState) => {
+        this.applyDifficulty(lobbyState.difficulty);
+        this.lobbyUI.updateState(lobbyState);
+      },
+      onBattleStarted: (info) => {
+        this.applyDifficulty(info.difficulty);
+        this.map.generateStage(info.stage, info.stageSeed);
+        this.lobbyUI.hide();
+        this.prepareBattleCommon(this.player.classDef, this.playerName, 'coop', info.roomId);
+        this.applyDifficulty(info.difficulty);
+        this.hud.pushToast(
+          `⚔️ 全員出發！多人房間【${info.roomId}】（${this.difficulty.name}）正式開戰！`,
+          '#52e5ff',
+        );
       },
       onSnapshot: (snap) => {
         if (this.playMode !== 'coop' || this.state !== 'play') return;
@@ -133,7 +153,7 @@ class ValkyrieHordeGame {
         }
       },
       onDisconnected: (reason) => {
-        if (this.playMode === 'coop' && this.state === 'play') {
+        if (this.playMode === 'coop' && (this.state === 'play' || this.state === 'lobby')) {
           this.hud.pushToast(`⚠️ ${reason}`, '#ff595e');
           this.enterSelectMode();
         }
@@ -192,6 +212,34 @@ class ValkyrieHordeGame {
         const name = this.engine.cycleCameraPreset();
         this.hud.pushToast(`📷 已切換視角：${name}`, '#80edff');
         return name;
+      },
+    });
+
+    this.lobbyUI = new LobbyWaitingUI(uiLayer, allClasses, {
+      onSwitchClass: (def) => {
+        this.engine.setAccentLight(def.accentHex);
+        // 立即切換角色骨架，並在預設模型與非同步 VRM 載入後分別重算大頭照同步給所有隊友
+        this.player.setClass(def, () => {
+          if (this.state === 'lobby') {
+            const vrmAvatar = this.captureMyPortrait();
+            this.mpClient.sendLobbyUpdate({ classId: def.id, avatar: vrmAvatar });
+          }
+        });
+        const avatar = this.captureMyPortrait();
+        this.mpClient.sendLobbyUpdate({ classId: def.id, avatar });
+      },
+      onSwitchDifficulty: (diffId) => {
+        this.applyDifficulty(diffId);
+        this.mpClient.sendLobbyUpdate({ difficulty: diffId });
+      },
+      onToggleReady: (ready) => {
+        this.mpClient.sendLobbyUpdate({ ready });
+      },
+      onStartBattle: () => {
+        this.mpClient.sendStartBattle();
+      },
+      onLeaveRoom: () => {
+        this.enterSelectMode();
       },
     });
 
@@ -370,6 +418,7 @@ class ValkyrieHordeGame {
     this.map.generateStage(1, 1001);
     this.player.setAimReticleVisible(false);
     this.skillIndicator.setVisible(false);
+    this.lobbyUI.hide();
     this.hud.hide();
     this.selectUI.show();
   }
@@ -547,6 +596,15 @@ class ValkyrieHordeGame {
     );
   }
 
+  /** 即時離屏運算目前角色（含已匯入 .vrm）的 3D 頭部畫像 */
+  private captureMyPortrait(): string {
+    return this.portraitRenderer.captureHeadPortrait(
+      this.engine.renderer,
+      this.player.rig,
+      this.player.classDef.accentHex,
+    );
+  }
+
   private async startCoopBattle(params: {
     def: CharacterClassDefinition;
     playerName: string;
@@ -554,21 +612,46 @@ class ValkyrieHordeGame {
     roomId: string;
     createNew: boolean;
   }): Promise<void> {
+    this.playMode = 'coop';
+    this.playerName = params.playerName;
     this.map.destroyedBuildingsCount = 0;
     this.applyDifficulty(params.difficulty);
-    await this.mpClient.connectAndJoin({
+
+    // 運算當前角色（若已匯入 .vrm 則直接對準 VRM 真實頭部骨骼拍攝！）的大頭照頭像
+    const avatar = this.captureMyPortrait();
+
+    const joined = await this.mpClient.connectAndJoin({
       playerName: params.playerName,
       classId: params.def.id,
       difficulty: params.difficulty,
+      avatar,
       roomId: params.roomId,
       createNew: params.createNew,
     });
-    this.prepareBattleCommon(params.def, params.playerName, 'coop', this.mpClient.roomId);
-    this.applyDifficulty(this.difficulty.id);
-    this.hud.pushToast(
-      `🌐 已加入多人房間【${this.mpClient.roomId}】（${this.difficulty.name}）！`,
-      '#52e5ff',
-    );
+
+    if (joined.status === 'lobby') {
+      // 建房或加入等候中房間 → 進入專屬多人等候室，等待房主按下「進入戰役」！
+      this.state = 'lobby';
+      this.engine.mode = 'select';
+      this.input.enabled = false;
+      this.selectUI.hide();
+      this.hud.hide();
+      this.lobbyUI.show(joined.playerId, params.def.id, {
+        roomId: joined.roomId,
+        hostId: joined.hostId,
+        difficulty: joined.difficulty,
+        players: joined.players,
+      });
+    } else {
+      // 若加入的是已經開打的房間 → 直接空降加入戰局
+      this.lobbyUI.hide();
+      this.prepareBattleCommon(params.def, params.playerName, 'coop', joined.roomId);
+      this.applyDifficulty(joined.difficulty);
+      this.hud.pushToast(
+        `🌐 已中途空降多人房間【${joined.roomId}】（${this.difficulty.name}）！`,
+        '#52e5ff',
+      );
+    }
   }
 
   private onBossWarning(bossName: string, stage: number): void {
@@ -889,7 +972,7 @@ class ValkyrieHordeGame {
       });
     });
 
-    if (this.state === 'select') {
+    if (this.state === 'select' || this.state === 'lobby') {
       this.player.updateShowcase(dt);
       this.vfx.update(dt);
       this.engine.updateCamera(dt, this.player.position);

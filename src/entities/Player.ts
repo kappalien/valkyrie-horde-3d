@@ -68,7 +68,7 @@ export class Player {
     this.scene.add(this.aimReticle);
   }
 
-  public setClass(def: CharacterClassDefinition): void {
+  public setClass(def: CharacterClassDefinition, onExternalLoaded?: () => void): void {
     this.classDef = def;
     this.swapRig(def.buildModel());
 
@@ -82,7 +82,9 @@ export class Player {
     const custom = CustomModelStore.get(def.id);
     const targetUrl = custom?.url ?? def.externalModelUrl;
     if (targetUrl) {
-      void this.applyExternalModel(targetUrl, def.id, custom?.isVrm);
+      void this.applyExternalModel(targetUrl, def.id, custom?.isVrm).then(() => {
+        onExternalLoaded?.();
+      });
     }
   }
 

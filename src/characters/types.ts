@@ -56,6 +56,8 @@ export interface CharacterModelRig {
   updatePose?: (pose: CharacterPoseState) => void;
   /** 選角畫面與戰鬥中的職業專屬微動畫（如浮空法杖、光環旋轉） */
   updateCustom?: (time: number, dt: number) => void;
+  /** 取得頭部中心世界座標（供 .vrm / .glb 即時運算大頭照頭像） */
+  getHeadWorldPosition?: (out: THREE.Vector3) => THREE.Vector3;
   /** 釋放外部載入資源 */
   dispose?: () => void;
 }

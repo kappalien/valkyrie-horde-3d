@@ -548,6 +548,15 @@ export async function loadExternalCharacterRig(
       hairGroup,
       weaponGroup,
       updatePose,
+      getHeadWorldPosition: (out: THREE.Vector3) => {
+        const hb = vrm.humanoid?.getRawBoneNode('head');
+        if (hb) {
+          hb.getWorldPosition(out);
+          out.y += 0.08; // 微調對焦至臉部中央
+          return out;
+        }
+        return out.set(0, 1.78, 0);
+      },
       dispose: () => {
         vrmMixer?.stopAllAction();
         VRMUtils.deepDispose(vrm.scene);

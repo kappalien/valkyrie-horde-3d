@@ -1,6 +1,18 @@
 import type { DifficultyId } from '../core/Difficulty';
 import type { EnemyArchetype, ServerEnemyDTO, StagePhase } from '../entities/EnemyManager';
 import type { RemotePlayerDTO } from '../entities/RemotePlayerManager';
+import type { LobbyPlayerDTO, LobbyStateData } from '../ui/LobbyWaitingUI';
+
+export interface JoinedRoomInfo {
+  playerId: string;
+  roomId: string;
+  hostId: string;
+  status: 'lobby' | 'playing';
+  stage: number;
+  stageSeed: number;
+  difficulty: DifficultyId;
+  players: LobbyPlayerDTO[];
+}
 
 export interface RoomSummary {
   roomId: string;
@@ -28,8 +40,9 @@ export interface EnemyHitReport {
 }
 
 export interface MultiplayerCallbacks {
-  onJoinedRoom: (info: {
-    playerId: string;
+  onJoinedRoom: (info: JoinedRoomInfo) => void;
+  onLobbyState: (state: LobbyStateData) => void;
+  onBattleStarted: (info: {
     roomId: string;
     stage: number;
     stageSeed: number;
@@ -89,9 +102,10 @@ export class MultiplayerClient {
     playerName: string;
     classId: string;
     difficulty: DifficultyId;
+    avatar: string;
     roomId?: string;
     createNew?: boolean;
-  }): Promise<void> {
+  }): Promise<JoinedRoomInfo> {
     this.disconnect();
 
     return new Promise((resolve, reject) => {
@@ -101,7 +115,7 @@ export class MultiplayerClient {
       const timeout = window.setTimeout(() => {
         if (!this.connected) {
           ws.close();
-          reject(new Error('連線逾時：請確認已啟動多人伺服器（npm run dev:all 或 npm run server）'));
+          reject(new Error('連線逾時：請確認已啟動多人伺服器（npm run dev:all 或 npm run start）'));
         }
       }, 4500);
 
@@ -112,6 +126,7 @@ export class MultiplayerClient {
             name: params.playerName,
             classId: params.classId,
             difficulty: params.difficulty,
+            avatar: params.avatar,
             roomId: params.roomId || '',
             createNew: Boolean(params.createNew),
           }),
@@ -126,14 +141,32 @@ export class MultiplayerClient {
             this.connected = true;
             this.playerId = msg.playerId;
             this.roomId = msg.roomId;
-            this.callbacks.onJoinedRoom({
+            const info: JoinedRoomInfo = {
               playerId: msg.playerId,
               roomId: msg.roomId,
-              stage: msg.stage,
-              stageSeed: msg.stageSeed,
+              hostId: msg.hostId || msg.playerId,
+              status: msg.status === 'playing' ? 'playing' : 'lobby',
+              stage: msg.stage || 1,
+              stageSeed: msg.stageSeed || 1001,
+              difficulty: msg.difficulty || 'normal',
+              players: Array.isArray(msg.players) ? msg.players : [],
+            };
+            this.callbacks.onJoinedRoom(info);
+            resolve(info);
+          } else if (msg.type === 'lobby_state') {
+            this.callbacks.onLobbyState({
+              roomId: msg.roomId,
+              hostId: msg.hostId,
+              difficulty: msg.difficulty || 'normal',
+              players: Array.isArray(msg.players) ? msg.players : [],
+            });
+          } else if (msg.type === 'battle_started') {
+            this.callbacks.onBattleStarted({
+              roomId: msg.roomId,
+              stage: msg.stage || 1,
+              stageSeed: msg.stageSeed || 1001,
               difficulty: msg.difficulty || 'normal',
             });
-            resolve();
           } else if (msg.type === 'snapshot') {
             this.callbacks.onSnapshot(msg as ServerSnapshotMsg);
           } else if (msg.type === 'player_skill') {
@@ -175,6 +208,21 @@ export class MultiplayerClient {
         }
       };
     });
+  }
+
+  public sendLobbyUpdate(update: {
+    classId?: string;
+    avatar?: string;
+    ready?: boolean;
+    difficulty?: DifficultyId;
+  }): void {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'lobby_update', ...update }));
+  }
+
+  public sendStartBattle(): void {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'start_battle' }));
   }
 
   public queueEnemyHit(report: EnemyHitReport): void {

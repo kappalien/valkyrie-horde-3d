@@ -108,6 +108,8 @@ function makeRoomCode() {
 class GameRoom {
   constructor(roomId, difficulty = 'normal') {
     this.roomId = roomId;
+    this.status = 'lobby'; // 'lobby' | 'playing'
+    this.hostId = '';
     this.difficulty = DIFF_CONFIG[difficulty] ? difficulty : 'normal';
     this.diffCfg = DIFF_CONFIG[this.difficulty];
     this.players = new Map(); // playerId -> state
@@ -168,12 +170,80 @@ class GameRoom {
     }
   }
 
-  addPlayer(ws, playerId, name, classId) {
+  getLobbyPlayersDTO() {
+    const out = [];
+    for (const p of this.players.values()) {
+      out.push({
+        id: p.id,
+        name: p.name,
+        classId: p.classId,
+        avatar: p.avatar,
+        ready: p.ready,
+        isHost: p.id === this.hostId,
+      });
+    }
+    return out;
+  }
+
+  broadcastLobbyState() {
+    this.broadcast({
+      type: 'lobby_state',
+      roomId: this.roomId,
+      hostId: this.hostId,
+      status: this.status,
+      difficulty: this.difficulty,
+      players: this.getLobbyPlayersDTO(),
+    });
+  }
+
+  setDifficulty(difficulty) {
+    if (!DIFF_CONFIG[difficulty]) return;
+    this.difficulty = difficulty;
+    this.diffCfg = DIFF_CONFIG[difficulty];
+  }
+
+  startBattle() {
+    if (this.status === 'playing') return;
+    this.status = 'playing';
+    this.stage = 1;
+    this.stageSeed = Math.floor(Math.random() * 900000) + 1000;
+    this.stageKills = 0;
+    this.stageQuota = 26 + Math.max(0, this.players.size - 1) * 6;
+    this.stagePhase = 'horde';
+    this.wiped = false;
+
+    for (let i = 0; i < MAX_ENEMIES; i++) {
+      this.enemies[i].alive = false;
+    }
+    for (const p of this.players.values()) {
+      p.alive = true;
+      p.kills = 0;
+      p.x = (Math.random() - 0.5) * 4;
+      p.z = (Math.random() - 0.5) * 4;
+    }
+
+    this.spawnInitialHorde();
+    this.broadcast({
+      type: 'battle_started',
+      roomId: this.roomId,
+      stage: this.stage,
+      stageSeed: this.stageSeed,
+      difficulty: this.difficulty,
+    });
+  }
+
+  addPlayer(ws, playerId, name, classId, avatar = '') {
+    const cleanAvatar =
+      typeof avatar === 'string' && avatar.startsWith('data:image/') && avatar.length < 65000
+        ? avatar
+        : '';
     const player = {
       id: playerId,
       ws,
       name: String(name || '戰姬').trim().slice(0, 14) || '戰姬',
       classId: String(classId || 'mage'),
+      avatar: cleanAvatar,
+      ready: false,
       x: (Math.random() - 0.5) * 4,
       z: (Math.random() - 0.5) * 4,
       yaw: 0,
@@ -183,7 +253,11 @@ class GameRoom {
       kills: 0,
     };
     this.players.set(playerId, player);
-    if (this.getActiveEnemyCount() === 0 && this.stagePhase === 'horde') {
+    if (!this.hostId) {
+      this.hostId = playerId;
+      player.ready = true;
+    }
+    if (this.status === 'playing' && this.getActiveEnemyCount() === 0 && this.stagePhase === 'horde') {
       this.spawnInitialHorde();
     }
     return player;
@@ -191,6 +265,14 @@ class GameRoom {
 
   removePlayer(playerId) {
     this.players.delete(playerId);
+    if (this.hostId === playerId) {
+      const next = this.players.keys().next();
+      this.hostId = next.done ? '' : next.value;
+      if (this.hostId) {
+        const newHost = this.players.get(this.hostId);
+        if (newHost) newHost.ready = true;
+      }
+    }
   }
 
   getAlivePlayers() {
@@ -333,7 +415,7 @@ class GameRoom {
   }
 
   tick(dt) {
-    if (this.players.size === 0) return;
+    if (this.players.size === 0 || this.status !== 'playing') return;
 
     const alivePlayers = this.getAlivePlayers();
     if (alivePlayers.length === 0) {
@@ -536,7 +618,12 @@ function findOrCreateRoom(requestedId, createNew, difficulty = 'normal') {
     return existing;
   }
 
-  // 自動配對加入人數未滿 8 人的公開房間
+  // 自動配對優先加入「等候中」未滿 8 人的房間，其次才加入戰鬥中未滿房
+  for (const r of rooms.values()) {
+    if (r.players.size > 0 && r.players.size < 8 && r.status === 'lobby') {
+      return r;
+    }
+  }
   for (const r of rooms.values()) {
     if (r.players.size > 0 && r.players.size < 8 && !r.wiped) {
       return r;
@@ -749,21 +836,43 @@ wss.on('connection', (ws) => {
       if (msg.type === 'join') {
         if (currentRoom) {
           currentRoom.removePlayer(playerId);
+          if (currentRoom.players.size > 0) currentRoom.broadcastLobbyState();
         }
         currentRoom = findOrCreateRoom(msg.roomId, msg.createNew, msg.difficulty);
-        currentRoom.addPlayer(ws, playerId, msg.name, msg.classId);
+        currentRoom.addPlayer(ws, playerId, msg.name, msg.classId, msg.avatar);
 
         ws.send(
           JSON.stringify({
             type: 'joined',
             playerId,
             roomId: currentRoom.roomId,
+            hostId: currentRoom.hostId,
+            status: currentRoom.status,
             stage: currentRoom.stage,
             stageSeed: currentRoom.stageSeed,
             difficulty: currentRoom.difficulty,
+            players: currentRoom.getLobbyPlayersDTO(),
           }),
         );
-      } else if (msg.type === 'state' && currentRoom) {
+        currentRoom.broadcastLobbyState();
+      } else if (msg.type === 'lobby_update' && currentRoom && currentRoom.status === 'lobby') {
+        const p = currentRoom.players.get(playerId);
+        if (p) {
+          if (typeof msg.classId === 'string') p.classId = msg.classId;
+          if (typeof msg.ready === 'boolean') p.ready = msg.ready;
+          if (typeof msg.avatar === 'string' && msg.avatar.startsWith('data:image/') && msg.avatar.length < 65000) {
+            p.avatar = msg.avatar;
+          }
+          if (typeof msg.difficulty === 'string' && playerId === currentRoom.hostId) {
+            currentRoom.setDifficulty(msg.difficulty);
+          }
+          currentRoom.broadcastLobbyState();
+        }
+      } else if (msg.type === 'start_battle' && currentRoom && currentRoom.status === 'lobby') {
+        if (playerId === currentRoom.hostId) {
+          currentRoom.startBattle();
+        }
+      } else if (msg.type === 'state' && currentRoom && currentRoom.status === 'playing') {
         const p = currentRoom.players.get(playerId);
         if (p) {
           p.x = Number(msg.x) || 0;
@@ -797,6 +906,8 @@ wss.on('connection', (ws) => {
       currentRoom.removePlayer(playerId);
       if (currentRoom.players.size === 0) {
         rooms.delete(currentRoom.roomId);
+      } else {
+        currentRoom.broadcastLobbyState();
       }
       currentRoom = null;
     }
