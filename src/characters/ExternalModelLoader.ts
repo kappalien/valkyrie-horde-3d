@@ -1,0 +1,485 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import type { CharacterModelRig, CharacterPoseState } from './types';
+
+export interface CustomModelEntry {
+  url: string;
+  fileName: string;
+  isVrm: boolean;
+  isObjectUrl: boolean;
+}
+
+interface StoredModelRecord {
+  classId: string;
+  fileName: string;
+  isVrm: boolean;
+  blob: Blob;
+}
+
+const MODEL_DB_NAME = 'valkyrie_horde_models_db';
+const MODEL_STORE_NAME = 'models';
+
+function openModelDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(MODEL_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(MODEL_STORE_NAME)) {
+        db.createObjectStore(MODEL_STORE_NAME, { keyPath: 'classId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbPutModel(record: StoredModelRecord): Promise<void> {
+  try {
+    const db = await openModelDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(MODEL_STORE_NAME, 'readwrite');
+      tx.objectStore(MODEL_STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // 若無痕模式不支援 IndexedDB 則退回純記憶體模式
+  }
+}
+
+async function idbDeleteModel(classId: string): Promise<void> {
+  try {
+    const db = await openModelDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(MODEL_STORE_NAME, 'readwrite');
+      tx.objectStore(MODEL_STORE_NAME).delete(classId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
+}
+
+async function idbGetAllModels(): Promise<StoredModelRecord[]> {
+  try {
+    const db = await openModelDB();
+    const rows = await new Promise<StoredModelRecord[]>((resolve, reject) => {
+      const tx = db.transaction(MODEL_STORE_NAME, 'readonly');
+      const req = tx.objectStore(MODEL_STORE_NAME).getAll();
+      req.onsuccess = () => resolve((req.result as StoredModelRecord[]) || []);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 每個職業自訂匯入模型的永久儲存庫（IndexedDB 持久化 + 記憶體 ObjectURL 快取）
+ * 匯入 .vrm 或 .glb 一次後，重整網頁或重啟遊戲都會自動載入記住！
+ */
+class CustomModelStoreImpl {
+  private readonly map = new Map<string, CustomModelEntry>();
+
+  public async initFromIndexedDB(): Promise<void> {
+    const rows = await idbGetAllModels();
+    for (const row of rows) {
+      if (!row?.blob || !row.classId) continue;
+      const prev = this.map.get(row.classId);
+      if (prev?.isObjectUrl) URL.revokeObjectURL(prev.url);
+      this.map.set(row.classId, {
+        url: URL.createObjectURL(row.blob),
+        fileName: row.fileName,
+        isVrm: row.isVrm,
+        isObjectUrl: true,
+      });
+    }
+  }
+
+  public setFromFile(classId: string, file: File): CustomModelEntry {
+    const prev = this.map.get(classId);
+    if (prev?.isObjectUrl) {
+      URL.revokeObjectURL(prev.url);
+    }
+    const url = URL.createObjectURL(file);
+    const lower = file.name.toLowerCase();
+    const isVrm = lower.endsWith('.vrm');
+    const entry: CustomModelEntry = {
+      url,
+      fileName: file.name,
+      isVrm,
+      isObjectUrl: true,
+    };
+    this.map.set(classId, entry);
+    void idbPutModel({ classId, fileName: file.name, isVrm, blob: file });
+    return entry;
+  }
+
+  public get(classId: string): CustomModelEntry | undefined {
+    return this.map.get(classId);
+  }
+
+  public clear(classId: string): void {
+    const prev = this.map.get(classId);
+    if (prev?.isObjectUrl) {
+      URL.revokeObjectURL(prev.url);
+    }
+    this.map.delete(classId);
+    void idbDeleteModel(classId);
+  }
+}
+
+export const CustomModelStore = new CustomModelStoreImpl();
+
+/** 建立各職業專屬的發光武器物件，可直接掛載到 VRM 手部骨骼上 */
+function buildClassWeaponForHand(classId: string, hand: 'left' | 'right'): THREE.Object3D | null {
+  if (classId === 'mage' && hand === 'right') {
+    const staff = new THREE.Group();
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.022, 1.9, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe3d2ff, metalness: 0.75, roughness: 0.2 }),
+    );
+    pole.position.y = 0.55;
+    const crystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.18, 0),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x8b6dff).multiplyScalar(2.4) }),
+    );
+    crystal.position.y = 1.62;
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.26, 0.024, 8, 20),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4beeff).multiplyScalar(2.2) }),
+    );
+    halo.position.y = 1.62;
+    staff.add(pole, crystal, halo);
+    staff.rotation.x = Math.PI * 0.42;
+    return staff;
+  }
+
+  if (classId === 'archer' && hand === 'left') {
+    const bow = new THREE.Group();
+    const arc = new THREE.Mesh(
+      new THREE.TorusGeometry(0.68, 0.035, 8, 20, Math.PI * 1.05),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x2de2a8).multiplyScalar(2.1) }),
+    );
+    arc.rotation.z = -Math.PI * 0.52;
+    arc.rotation.y = Math.PI * 0.5;
+    const str = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.007, 0.007, 1.34, 4),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe6fff8).multiplyScalar(2.2) }),
+    );
+    str.position.z = -0.07;
+    bow.add(arc, str);
+    return bow;
+  }
+
+  if (classId === 'assassin') {
+    const bladeGroup = new THREE.Group();
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024, 0.024, 0.26, 6),
+      new THREE.MeshStandardMaterial({ color: 0x1e1e2c, metalness: 0.8, roughness: 0.2 }),
+    );
+    handle.rotation.x = Math.PI / 2;
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.045, 0.11, 1.05),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2e63).multiplyScalar(2.4) }),
+    );
+    blade.position.z = 0.6;
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.065, 0.26, 4),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffffff).multiplyScalar(2.5) }),
+    );
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 1.24;
+    bladeGroup.add(handle, blade, tip);
+    return bladeGroup;
+  }
+
+  return null;
+}
+
+/**
+ * 載入外部 .vrm 或 .glb 模型並封裝成統一的 CharacterModelRig
+ * - .vrm：採用方案一「標準 VRMHumanoid 程式化骨架動作驅動 + 表情聯動 + 自動眨眼 + SpringBone 物理 + 手部武器掛載」
+ * - .glb：支援內建 AnimationMixer（自動偵測 Idle / Run / Attack）或程式化律動
+ */
+export async function loadExternalCharacterRig(
+  url: string,
+  classId: string,
+  isVrmHint?: boolean,
+): Promise<CharacterModelRig> {
+  const isVrm = isVrmHint ?? url.toLowerCase().endsWith('.vrm');
+  const loader = new GLTFLoader();
+  if (isVrm) {
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+  }
+
+  const gltf = await loader.loadAsync(url);
+
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // 佔位群組以滿足 CharacterModelRig 介面
+  const leftArm = new THREE.Group();
+  const rightArm = new THREE.Group();
+  const leftLeg = new THREE.Group();
+  const rightLeg = new THREE.Group();
+  const hairGroup = new THREE.Group();
+  const weaponGroup = new THREE.Group();
+
+  const vrm = gltf.userData.vrm as VRM | undefined;
+
+  if (vrm) {
+    // 優化網格並自動修正 VRM 0.x / 1.0 朝向（VRM 預設面向 -Z，遊戲正向為 +Z）
+    VRMUtils.removeUnnecessaryVertices(gltf.scene);
+    VRMUtils.combineSkeletons(gltf.scene);
+    if (vrm.meta?.metaVersion === '0') {
+      VRMUtils.rotateVRM0(vrm);
+    }
+
+    // 啟用陰影並微調材質避免 Bloom 過曝
+    vrm.scene.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        obj.frustumCulled = false;
+      }
+    });
+
+    // 自動正規化身高至 1.82m 並貼齊地面 y = 0
+    const box = new THREE.Box3().setFromObject(vrm.scene);
+    const size = box.getSize(new THREE.Vector3());
+    const scale = size.y > 0.01 ? 1.82 / size.y : 1;
+    vrm.scene.scale.setScalar(scale);
+    box.setFromObject(vrm.scene);
+    vrm.scene.position.y -= box.min.y;
+
+    // 讓 VRM 面向 +Z（rotateVRM0 已將 VRM0 轉向 +Z；VRM1 預設即面對 +Z）
+    if (vrm.meta?.metaVersion === '1') {
+      vrm.scene.rotation.y = Math.PI;
+    }
+
+    bodyGroup.add(vrm.scene);
+
+    // 取得標準人形骨骼並掛載職業專屬發光武器
+    const rHand = vrm.humanoid?.getNormalizedBoneNode('rightHand');
+    const lHand = vrm.humanoid?.getNormalizedBoneNode('leftHand');
+    const rWeapon = buildClassWeaponForHand(classId, 'right');
+    const lWeapon = buildClassWeaponForHand(classId, 'left');
+    if (rHand && rWeapon) rHand.add(rWeapon);
+    if (lHand && lWeapon) lHand.add(lWeapon);
+
+    // 方案一：標準 Humanoid 骨骼動作驅動函式
+    const updatePose = (pose: CharacterPoseState): void => {
+      const h = vrm.humanoid;
+      if (h) {
+        const spine = h.getNormalizedBoneNode('spine');
+        const chest = h.getNormalizedBoneNode('chest');
+        const head = h.getNormalizedBoneNode('head');
+        const lUpperArm = h.getNormalizedBoneNode('leftUpperArm');
+        const rUpperArm = h.getNormalizedBoneNode('rightUpperArm');
+        const lLowerArm = h.getNormalizedBoneNode('leftLowerArm');
+        const rLowerArm = h.getNormalizedBoneNode('rightLowerArm');
+        const lUpperLeg = h.getNormalizedBoneNode('leftUpperLeg');
+        const rUpperLeg = h.getNormalizedBoneNode('rightUpperLeg');
+        const lLowerLeg = h.getNormalizedBoneNode('leftLowerLeg');
+        const rLowerLeg = h.getNormalizedBoneNode('rightLowerLeg');
+
+        // 1. 基礎待機姿勢（消除 T-Pose，雙臂自然垂落並微彎）
+        const breath = Math.sin(pose.time * 2.6) * 0.035;
+        if (spine) spine.rotation.set(0.04 + breath, 0, 0);
+        if (chest) chest.rotation.set(breath, 0, 0);
+        if (head) head.rotation.set(0, Math.sin(pose.time * 0.9) * 0.06, 0);
+
+        if (lUpperArm) lUpperArm.rotation.set(0.08, 0, 1.12);
+        if (rUpperArm) rUpperArm.rotation.set(0.08, 0, -1.12);
+        if (lLowerArm) lLowerArm.rotation.set(0, 0.22, 0.12);
+        if (rLowerArm) rLowerArm.rotation.set(0, -0.22, -0.12);
+
+        // 2. 奔跑腿部與上半身擺動
+        if (pose.isMoving && !pose.isShowcase) {
+          const s = Math.sin(pose.walkCycle);
+          const c = Math.cos(pose.walkCycle);
+          if (lUpperLeg) lUpperLeg.rotation.set(s * 0.72, 0, 0);
+          if (rUpperLeg) rUpperLeg.rotation.set(-s * 0.72, 0, 0);
+          if (lLowerLeg) lLowerLeg.rotation.set(Math.max(0, -c * 0.85), 0, 0);
+          if (rLowerLeg) rLowerLeg.rotation.set(Math.max(0, c * 0.85), 0, 0);
+          if (spine) spine.rotation.x = 0.16;
+          if (lUpperArm) lUpperArm.rotation.x = -s * 0.55;
+          if (rUpperArm) rUpperArm.rotation.x = s * 0.55;
+          bodyGroup.position.y = Math.abs(c) * 0.08;
+        } else {
+          if (lUpperLeg) lUpperLeg.rotation.set(0, 0, 0.04);
+          if (rUpperLeg) rUpperLeg.rotation.set(0, 0, -0.04);
+          if (lLowerLeg) lLowerLeg.rotation.set(0.04, 0, 0);
+          if (rLowerLeg) rLowerLeg.rotation.set(0.04, 0, 0);
+          bodyGroup.position.y = Math.sin(pose.time * 2.5) * 0.025;
+        }
+
+        // 3. 職業專屬技能施放動作
+        if (pose.attackTimer > 0 && !pose.isShowcase) {
+          const p = 1 - pose.attackTimer / Math.max(0.05, pose.attackDuration);
+          if (pose.attackStyle === 'spin') {
+            bodyGroup.rotation.y += pose.dt * 23;
+            if (lUpperArm) lUpperArm.rotation.set(0, 0, 0.15);
+            if (rUpperArm) rUpperArm.rotation.set(0, 0, -0.15);
+            if (lLowerArm) lLowerArm.rotation.set(0, 0, 0);
+            if (rLowerArm) rLowerArm.rotation.set(0, 0, 0);
+          } else if (pose.attackStyle === 'slash') {
+            const dir = pose.comboStep % 2 === 0 ? 1 : -1;
+            const swing = Math.sin(p * Math.PI);
+            if (spine) spine.rotation.y = dir * (p * 1.15 - 0.55);
+            if (rUpperArm) rUpperArm.rotation.set(-1.35 + p * 1.7, dir * 0.4, -0.45);
+            if (lUpperArm) lUpperArm.rotation.set(-0.9 - swing * 0.7, -dir * 0.3, 0.45);
+            if (rLowerArm) rLowerArm.rotation.set(-0.35, -0.3, 0);
+            if (lLowerArm) lLowerArm.rotation.set(-0.35, 0.3, 0);
+          } else if (pose.attackStyle === 'shoot') {
+            if (spine) spine.rotation.y = 0.55;
+            if (lUpperArm) lUpperArm.rotation.set(-1.45, 0.15, 0.15);
+            if (lLowerArm) lLowerArm.rotation.set(0, 0.08, 0);
+            const draw = Math.sin(Math.min(1, p * 2.2) * Math.PI);
+            if (rUpperArm) rUpperArm.rotation.set(-1.35, -0.35, -0.35);
+            if (rLowerArm) rLowerArm.rotation.set(-0.3, -1.25 * draw - 0.3, 0);
+          } else {
+            // cast 法師詠唱施法
+            const surge = Math.sin(p * Math.PI);
+            if (spine) spine.rotation.x = -0.12 * surge;
+            if (rUpperArm) rUpperArm.rotation.set(-1.75 - surge * 0.35, 0, -0.3);
+            if (rLowerArm) rLowerArm.rotation.set(-0.2, -0.25, 0);
+            if (lUpperArm) lUpperArm.rotation.set(-1.15, 0.2, 0.45);
+            if (lLowerArm) lLowerArm.rotation.set(-0.25, 0.4, 0);
+          }
+        } else {
+          bodyGroup.rotation.y *= 0.82;
+        }
+      }
+
+      // 4. 表情聯動與自動眨眼
+      const expr = vrm.expressionManager;
+      if (expr) {
+        const blinkCycle = pose.time % 4.2;
+        const blinkVal = blinkCycle > 4.02 ? Math.sin(((blinkCycle - 4.02) / 0.18) * Math.PI) : 0;
+        expr.setValue('blink', blinkVal);
+        expr.setValue('happy', pose.isShowcase ? 0.55 : 0);
+        expr.setValue('angry', pose.attackTimer > 0 && !pose.isShowcase ? 0.7 : 0);
+        expr.setValue('surprised', pose.isHurt ? 0.85 : 0);
+      }
+
+      // 5. 更新 VRM SpringBone 物理（頭髮／裙擺自然飄動！）
+      vrm.update(pose.dt);
+    };
+
+    return {
+      root,
+      bodyGroup,
+      leftArm,
+      rightArm,
+      leftLeg,
+      rightLeg,
+      hairGroup,
+      weaponGroup,
+      updatePose,
+      dispose: () => {
+        VRMUtils.deepDispose(vrm.scene);
+      },
+    };
+  }
+
+  // ===== 一般 GLB / GLTF 模型 =====
+  const model = gltf.scene;
+  model.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const scale = size.y > 0.01 ? 1.82 / size.y : 1;
+  model.scale.setScalar(scale);
+  box.setFromObject(model);
+  model.position.y -= box.min.y;
+  bodyGroup.add(model);
+
+  // 若 GLB 附帶內建動畫（例如 Mixamo 匯出），自動透過 AnimationMixer 切換播放
+  let mixer: THREE.AnimationMixer | null = null;
+  let idleAction: THREE.AnimationAction | null = null;
+  let runAction: THREE.AnimationAction | null = null;
+  let attackAction: THREE.AnimationAction | null = null;
+  let currentAction: THREE.AnimationAction | null = null;
+
+  if (gltf.animations && gltf.animations.length > 0) {
+    mixer = new THREE.AnimationMixer(model);
+    for (const clip of gltf.animations) {
+      const n = clip.name.toLowerCase();
+      if (!runAction && (n.includes('run') || n.includes('walk'))) {
+        runAction = mixer.clipAction(clip);
+      } else if (!attackAction && (n.includes('attack') || n.includes('slash') || n.includes('cast') || n.includes('shoot'))) {
+        attackAction = mixer.clipAction(clip);
+      } else if (!idleAction && n.includes('idle')) {
+        idleAction = mixer.clipAction(clip);
+      }
+    }
+    if (!idleAction) {
+      idleAction = mixer.clipAction(gltf.animations[0]);
+    }
+    currentAction = idleAction;
+    currentAction.play();
+  }
+
+  const switchAction = (next: THREE.AnimationAction | null) => {
+    if (!next || next === currentAction) return;
+    currentAction?.fadeOut(0.14);
+    next.reset().fadeIn(0.14).play();
+    currentAction = next;
+  };
+
+  const updatePose = (pose: CharacterPoseState): void => {
+    if (mixer) {
+      if (pose.attackTimer > 0 && attackAction && !pose.isShowcase) {
+        switchAction(attackAction);
+      } else if (pose.isMoving && runAction && !pose.isShowcase) {
+        switchAction(runAction);
+      } else {
+        switchAction(idleAction);
+      }
+      mixer.update(pose.dt);
+    }
+
+    // 搭配程式化動態輔助（即使靜態 GLB 也有動感）
+    if (pose.attackTimer > 0 && !pose.isShowcase) {
+      if (pose.attackStyle === 'spin') {
+        bodyGroup.rotation.y += pose.dt * 23;
+      } else {
+        const p = 1 - pose.attackTimer / Math.max(0.05, pose.attackDuration);
+        bodyGroup.position.z = Math.sin(p * Math.PI) * 0.25;
+      }
+    } else {
+      bodyGroup.rotation.y *= 0.82;
+      bodyGroup.position.z *= 0.8;
+      bodyGroup.position.y = pose.isMoving ? Math.abs(Math.sin(pose.walkCycle)) * 0.12 : Math.sin(pose.time * 2.5) * 0.03;
+    }
+  };
+
+  return {
+    root,
+    bodyGroup,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    hairGroup,
+    weaponGroup,
+    updatePose,
+    dispose: () => {
+      mixer?.stopAllAction();
+    },
+  };
+}
