@@ -162,67 +162,100 @@ class CustomModelStoreImpl {
 
 export const CustomModelStore = new CustomModelStoreImpl();
 
-/** 建立各職業專屬的發光武器物件，可直接掛載到 VRM 手部骨骼上 */
-function buildClassWeaponForHand(classId: string, hand: 'left' | 'right'): THREE.Object3D | null {
+/** 建立各職業專屬的發光武器物件，可直接掛載到 VRM 真實手部骨骼上 */
+function buildClassWeaponForHand(
+  classId: string,
+  hand: 'left' | 'right',
+): { object: THREE.Object3D; animate?: (time: number) => void } | null {
   if (classId === 'mage' && hand === 'right') {
     const staff = new THREE.Group();
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.022, 1.9, 8),
-      new THREE.MeshStandardMaterial({ color: 0xe3d2ff, metalness: 0.75, roughness: 0.2 }),
+      new THREE.CylinderGeometry(0.032, 0.026, 2.2, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe8dcff, metalness: 0.78, roughness: 0.2 }),
     );
     pole.position.y = 0.55;
+
     const crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.18, 0),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x8b6dff).multiplyScalar(2.4) }),
+      new THREE.OctahedronGeometry(0.24, 0),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9b7bff).multiplyScalar(2.6) }),
     );
-    crystal.position.y = 1.62;
-    const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.26, 0.024, 8, 20),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4beeff).multiplyScalar(2.2) }),
+    crystal.position.y = 1.78;
+
+    const haloOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(0.36, 0.032, 8, 24),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4beeff).multiplyScalar(2.4) }),
     );
-    halo.position.y = 1.62;
-    staff.add(pole, crystal, halo);
-    staff.rotation.x = Math.PI * 0.42;
-    return staff;
+    haloOuter.position.y = 1.78;
+
+    const haloInner = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.022, 8, 20),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff99ff).multiplyScalar(2.3) }),
+    );
+    haloInner.position.y = 1.78;
+
+    staff.add(pole, crystal, haloOuter, haloInner);
+    // 對齊 VRM 手掌握持方向
+    staff.rotation.set(Math.PI * 0.48, 0, -Math.PI * 0.1);
+    return {
+      object: staff,
+      animate: (time: number) => {
+        crystal.rotation.y = time * 2.8;
+        crystal.rotation.x = Math.sin(time * 2.2) * 0.35;
+        haloOuter.rotation.x = time * 2.1;
+        haloOuter.rotation.y = time * 1.4;
+        haloInner.rotation.y = -time * 2.6;
+        haloInner.rotation.z = time * 1.9;
+      },
+    };
   }
 
   if (classId === 'archer' && hand === 'left') {
     const bow = new THREE.Group();
     const arc = new THREE.Mesh(
-      new THREE.TorusGeometry(0.68, 0.035, 8, 20, Math.PI * 1.05),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x2de2a8).multiplyScalar(2.1) }),
+      new THREE.TorusGeometry(0.76, 0.04, 8, 22, Math.PI * 1.05),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x2de2a8).multiplyScalar(2.2) }),
     );
     arc.rotation.z = -Math.PI * 0.52;
     arc.rotation.y = Math.PI * 0.5;
     const str = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.007, 0.007, 1.34, 4),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe6fff8).multiplyScalar(2.2) }),
+      new THREE.CylinderGeometry(0.009, 0.009, 1.48, 4),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe6fff8).multiplyScalar(2.3) }),
     );
-    str.position.z = -0.07;
+    str.position.z = -0.08;
     bow.add(arc, str);
-    return bow;
+    return {
+      object: bow,
+      animate: (time: number) => {
+        arc.scale.setScalar(1 + Math.sin(time * 4) * 0.035);
+      },
+    };
   }
 
   if (classId === 'assassin') {
     const bladeGroup = new THREE.Group();
     const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.024, 0.024, 0.26, 6),
+      new THREE.CylinderGeometry(0.028, 0.028, 0.28, 6),
       new THREE.MeshStandardMaterial({ color: 0x1e1e2c, metalness: 0.8, roughness: 0.2 }),
     );
     handle.rotation.x = Math.PI / 2;
     const blade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.045, 0.11, 1.05),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2e63).multiplyScalar(2.4) }),
+      new THREE.BoxGeometry(0.052, 0.13, 1.18),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2e63).multiplyScalar(2.5) }),
     );
-    blade.position.z = 0.6;
+    blade.position.z = 0.66;
     const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.065, 0.26, 4),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffffff).multiplyScalar(2.5) }),
+      new THREE.ConeGeometry(0.075, 0.3, 4),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffffff).multiplyScalar(2.6) }),
     );
     tip.rotation.x = Math.PI / 2;
-    tip.position.z = 1.24;
+    tip.position.z = 1.38;
     bladeGroup.add(handle, blade, tip);
-    return bladeGroup;
+    return {
+      object: bladeGroup,
+      animate: (time: number) => {
+        bladeGroup.scale.set(1, 1 + Math.sin(time * 8) * 0.06, 1);
+      },
+    };
   }
 
   return null;
@@ -277,28 +310,87 @@ export async function loadExternalCharacterRig(
       }
     });
 
-    // 自動正規化身高至 1.82m 並貼齊地面 y = 0
-    const box = new THREE.Box3().setFromObject(vrm.scene);
-    const size = box.getSize(new THREE.Vector3());
-    const scale = size.y > 0.01 ? 1.82 / size.y : 1;
-    vrm.scene.scale.setScalar(scale);
-    box.setFromObject(vrm.scene);
-    vrm.scene.position.y -= box.min.y;
+    // 以真實人形骨骼高度（頭骨至腳底）正規化身高至 2.0m，避免長髮／飾品／碰撞體導致角色被過度縮小！
+    vrm.scene.updateMatrixWorld(true);
+    const headRaw = vrm.humanoid?.getRawBoneNode('head');
+    const footRaw =
+      vrm.humanoid?.getRawBoneNode('leftFoot') ?? vrm.humanoid?.getRawBoneNode('rightFoot');
 
-    // 讓 VRM 面向 +Z（rotateVRM0 已將 VRM0 轉向 +Z；VRM1 預設即面對 +Z）
+    let measuredHeight = 0;
+    if (headRaw && footRaw) {
+      const headPos = new THREE.Vector3();
+      const footPos = new THREE.Vector3();
+      headRaw.getWorldPosition(headPos);
+      footRaw.getWorldPosition(footPos);
+      measuredHeight = Math.abs(headPos.y - footPos.y) + 0.28;
+    }
+
+    const box = new THREE.Box3().setFromObject(vrm.scene);
+    const boxHeight = box.getSize(new THREE.Vector3()).y;
+    const effectiveHeight = measuredHeight > 0.35 ? measuredHeight : boxHeight;
+    const scale = effectiveHeight > 0.01 ? 2.02 / effectiveHeight : 1;
+
+    vrm.scene.scale.setScalar(scale);
+    vrm.scene.updateMatrixWorld(true);
+
+    // 貼齊地面 y = 0（優先用腳底骨骼對齊，避免飄空或陷地）
+    if (footRaw) {
+      const footWorld = new THREE.Vector3();
+      footRaw.getWorldPosition(footWorld);
+      vrm.scene.position.y -= footWorld.y - 0.07;
+    } else {
+      box.setFromObject(vrm.scene);
+      vrm.scene.position.y -= box.min.y;
+    }
+
+    // 讓 VRM 面向 +Z（rotateVRM0 已將 VRM0 轉向 +Z；VRM1 預設面對 -Z 需旋轉 180°）
     if (vrm.meta?.metaVersion === '1') {
       vrm.scene.rotation.y = Math.PI;
     }
 
     bodyGroup.add(vrm.scene);
 
-    // 取得標準人形骨骼並掛載職業專屬發光武器
-    const rHand = vrm.humanoid?.getNormalizedBoneNode('rightHand');
-    const lHand = vrm.humanoid?.getNormalizedBoneNode('leftHand');
+    // 【關鍵修正】武器必須掛載在真實渲染骨骼 getRawBoneNode 上（而非虛擬 normalized 骨骼）！
+    const invScale = 1 / scale;
+    const customAnimators: Array<(time: number) => void> = [];
+
+    const rHand =
+      vrm.humanoid?.getRawBoneNode('rightHand') ?? vrm.humanoid?.getNormalizedBoneNode('rightHand');
+    const lHand =
+      vrm.humanoid?.getRawBoneNode('leftHand') ?? vrm.humanoid?.getNormalizedBoneNode('leftHand');
     const rWeapon = buildClassWeaponForHand(classId, 'right');
     const lWeapon = buildClassWeaponForHand(classId, 'left');
-    if (rHand && rWeapon) rHand.add(rWeapon);
-    if (lHand && lWeapon) lHand.add(lWeapon);
+
+    if (rHand && rWeapon) {
+      rWeapon.object.scale.setScalar(invScale);
+      rHand.add(rWeapon.object);
+      if (rWeapon.animate) customAnimators.push(rWeapon.animate);
+    }
+    if (lHand && lWeapon) {
+      lWeapon.object.scale.setScalar(invScale);
+      lHand.add(lWeapon.object);
+      if (lWeapon.animate) customAnimators.push(lWeapon.animate);
+    }
+
+    // 法師專屬背後旋轉星輝魔導光環（掛載於胸骨隨角色律動）
+    if (classId === 'mage') {
+      const chestRaw = vrm.humanoid?.getRawBoneNode('chest') ?? vrm.humanoid?.getRawBoneNode('spine');
+      const backHalo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.62, 0.028, 8, 32),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9b7bff).multiplyScalar(2.2) }),
+      );
+      if (chestRaw) {
+        backHalo.scale.setScalar(invScale);
+        backHalo.position.set(0, 0.1 * invScale, -0.42 * invScale);
+        chestRaw.add(backHalo);
+      } else {
+        backHalo.position.set(0, 1.55, -0.45);
+        bodyGroup.add(backHalo);
+      }
+      customAnimators.push((time: number) => {
+        backHalo.rotation.z = time * 1.3;
+      });
+    }
 
     // 載入「戰鬥準備.vrma」作為首頁 3D 展示與站立待機動作（所有 VRM 女角通用！）
     let vrmMixer: THREE.AnimationMixer | null = null;
@@ -439,8 +531,11 @@ export async function loadExternalCharacterRig(
         expr.setValue('surprised', pose.isHurt ? 0.85 : 0);
       }
 
-      // 5. 更新 VRM SpringBone 物理（頭髮／裙擺自然飄動！）
+      // 5. 更新 VRM SpringBone 物理（頭髮／裙擺自然飄動！）與職業武器發光動畫
       vrm.update(pose.dt);
+      for (const animFn of customAnimators) {
+        animFn(pose.time);
+      }
     };
 
     return {

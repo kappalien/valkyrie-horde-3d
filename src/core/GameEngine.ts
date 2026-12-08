@@ -48,13 +48,13 @@ export class GameEngine {
   private shakeIntensity = 0;
   private shakeDecay = 3.8;
 
-  // 首頁選角展示手動控制參數（不自動旋轉，預設拉近放大）
+  // 首頁選角展示手動控制參數（不自動旋轉，預設近景大尺寸展示）
   private showcaseYaw = 0;
   private desiredShowcaseYaw = 0;
-  private showcasePitch = 0.14;
-  private desiredShowcasePitch = 0.14;
-  private showcaseDistance = 3.1;
-  private desiredShowcaseDistance = 3.1;
+  private showcasePitch = 0.08;
+  private desiredShowcasePitch = 0.08;
+  private showcaseDistance = 2.35;
+  private desiredShowcaseDistance = 2.35;
 
   public mode: 'select' | 'play' = 'select';
 
@@ -132,20 +132,20 @@ export class GameEngine {
     );
   }
 
-  /** 首頁選角展示：滾輪平滑放大縮小（1.4m 近距特寫 ~ 6.8m 全身景） */
+  /** 首頁選角展示：滾輪平滑放大縮小（1.05m 臉部特寫 ~ 6.5m 全身景） */
   public adjustShowcaseZoom(delta: number): void {
     this.desiredShowcaseDistance = THREE.MathUtils.clamp(
       this.desiredShowcaseDistance + delta,
-      1.4,
-      6.8,
+      1.05,
+      6.5,
     );
   }
 
   /** 重置首頁展示視角回預設近景正面 */
   public resetShowcaseCamera(): void {
     this.desiredShowcaseYaw = 0;
-    this.desiredShowcasePitch = 0.14;
-    this.desiredShowcaseDistance = 3.1;
+    this.desiredShowcasePitch = 0.08;
+    this.desiredShowcaseDistance = 2.35;
   }
 
   /** 縮放攝影機距離（delta > 0 拉遠，delta < 0 放大拉近） */
@@ -201,9 +201,9 @@ export class GameEngine {
       this.showcasePitch += (this.desiredShowcasePitch - this.showcasePitch) * smooth;
       this.showcaseDistance += (this.desiredShowcaseDistance - this.showcaseDistance) * smooth;
 
-      // 拉近特寫時自動將焦點微抬至上半身／臉部，拉遠時對準全身中心
-      const zoomT = THREE.MathUtils.clamp((this.showcaseDistance - 1.4) / (6.8 - 1.4), 0, 1);
-      const lookY = THREE.MathUtils.lerp(1.38, 0.96, zoomT);
+      // 拉近特寫時自動將焦點微抬至臉部，預設近景則對焦胸口讓角色位於底部卡片上方且更大更清晰
+      const zoomT = THREE.MathUtils.clamp((this.showcaseDistance - 1.05) / (6.5 - 1.05), 0, 1);
+      const lookY = THREE.MathUtils.lerp(1.58, 0.95, zoomT);
 
       const horiz = Math.cos(this.showcasePitch) * this.showcaseDistance;
       const vert = Math.sin(this.showcasePitch) * this.showcaseDistance;
