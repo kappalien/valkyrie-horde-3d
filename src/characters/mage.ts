@@ -316,42 +316,73 @@ export const MageClass: CharacterClassDefinition = {
       hasCape: true,
     });
 
+    // 精緻浮空星辰魔導杖（置於畫面左中開闊側，與 VRM 版一致，完全不被右側面板遮擋也不壓標題）
     const staffGroup = new THREE.Group();
-    staffGroup.position.set(0.06, -0.36, 0.14);
+    staffGroup.position.set(-0.58, 0.95, 0.18);
+    staffGroup.rotation.set(0.06, 0, 0.12);
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.028, 2.25, 8),
-      new THREE.MeshStandardMaterial({ color: 0xe3d2ff, metalness: 0.75, roughness: 0.25 }),
+      new THREE.CylinderGeometry(0.025, 0.02, 1.48, 10),
+      new THREE.MeshStandardMaterial({
+        color: 0xd8c8ff,
+        metalness: 0.78,
+        roughness: 0.22,
+        emissive: 0x3b1d78,
+        emissiveIntensity: 0.45,
+      }),
     );
-    pole.position.y = 0.4;
+    pole.position.y = -0.12;
+
+    const cradle = new THREE.Mesh(
+      new THREE.TorusGeometry(0.2, 0.02, 8, 22, Math.PI * 1.35),
+      new THREE.MeshStandardMaterial({
+        color: 0xffe08a,
+        emissive: 0x8b6dff,
+        emissiveIntensity: 0.55,
+        metalness: 0.8,
+        roughness: 0.2,
+      }),
+    );
+    cradle.position.y = 0.72;
+    cradle.rotation.z = -Math.PI * 0.18;
 
     const crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.22, 0),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x8b6dff).multiplyScalar(2.4) }),
+      new THREE.OctahedronGeometry(0.135, 0),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xa682ff).multiplyScalar(1.6) }),
     );
-    crystal.position.y = 1.65;
+    crystal.position.y = 0.74;
 
     const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.32, 0.03, 8, 22),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4beeff).multiplyScalar(2.2) }),
+      new THREE.TorusGeometry(0.25, 0.014, 8, 26),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4beeff).multiplyScalar(1.55) }),
     );
-    halo.position.y = 1.65;
+    halo.position.y = 0.74;
+
+    const haloInner = new THREE.Mesh(
+      new THREE.TorusGeometry(0.17, 0.011, 8, 22),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff79c6).multiplyScalar(1.48) }),
+    );
+    haloInner.position.y = 0.74;
 
     const backHalo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.55, 0.025, 8, 28),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9b7bff).multiplyScalar(2.0) }),
+      new THREE.TorusGeometry(0.52, 0.018, 8, 32),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9b7bff).multiplyScalar(1.45) }),
     );
-    backHalo.position.set(0, 1.5, -0.42);
+    backHalo.position.set(0, 1.42, -0.38);
     rig.bodyGroup.add(backHalo);
 
-    staffGroup.add(pole, crystal, halo);
-    rig.weaponGroup.add(staffGroup);
+    staffGroup.add(pole, cradle, crystal, halo, haloInner);
+    rig.bodyGroup.add(staffGroup);
 
     rig.updateCustom = (time: number) => {
+      staffGroup.position.y = 0.95 + Math.sin(time * 2.8) * 0.045;
       crystal.rotation.y = time * 2.5;
-      halo.rotation.x = time * 2.0;
-      halo.rotation.y = time * 1.4;
-      backHalo.rotation.z = time * 1.2;
-      backHalo.position.y = 1.5 + Math.sin(time * 3) * 0.06;
+      crystal.position.y = 0.74 + Math.sin(time * 3.4) * 0.03;
+      halo.rotation.x = time * 1.6;
+      halo.rotation.y = time * 1.2;
+      haloInner.rotation.y = -time * 2.1;
+      haloInner.rotation.z = time * 1.5;
+      backHalo.rotation.z = time * 1.1;
+      backHalo.position.y = 1.42 + Math.sin(time * 2.8) * 0.045;
     };
 
     return rig;
