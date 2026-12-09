@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildStylizedFemaleRig } from './CharacterModelBuilder';
+import { attachArcherOrnateVFX } from './ClassWeaponShowcase';
 import type { CharacterClassDefinition } from './types';
 
 /**
@@ -254,25 +255,6 @@ export const ArcherClass: CharacterClassDefinition = {
       hasCape: true,
     });
 
-    const bowGroup = new THREE.Group();
-    bowGroup.position.set(-0.04, -0.42, 0.25);
-    const arc = new THREE.Mesh(
-      new THREE.TorusGeometry(0.75, 0.04, 8, 22, Math.PI * 1.05),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x2de2a8).multiplyScalar(2.1) }),
-    );
-    arc.rotation.z = -Math.PI * 0.52;
-    arc.rotation.y = Math.PI * 0.5;
-
-    const stringGeo = new THREE.CylinderGeometry(0.008, 0.008, 1.48, 4);
-    const bowString = new THREE.Mesh(
-      stringGeo,
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe6fff8).multiplyScalar(2.2) }),
-    );
-    bowString.position.z = -0.08;
-
-    bowGroup.add(arc, bowString);
-    rig.leftArm.add(bowGroup);
-
     const quiver = new THREE.Mesh(
       new THREE.CylinderGeometry(0.1, 0.08, 0.72, 8),
       new THREE.MeshStandardMaterial({ color: 0x1f6f5b, roughness: 0.4, metalness: 0.4 }),
@@ -281,8 +263,10 @@ export const ArcherClass: CharacterClassDefinition = {
     quiver.rotation.z = -0.32;
     rig.bodyGroup.add(quiver);
 
+    // 華麗月影星光長弓 ＋ 搭弦蓄力能量箭 ＋ 聚風雙星環 ＋ 身後翡翠風輪
+    const bundle = attachArcherOrnateVFX(rig.bodyGroup);
     rig.updateCustom = (time: number) => {
-      arc.scale.setScalar(1 + Math.sin(time * 4) * 0.03);
+      bundle.update(time, false);
     };
 
     return rig;

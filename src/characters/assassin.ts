@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildStylizedFemaleRig } from './CharacterModelBuilder';
+import { attachAssassinOrnateVFX } from './ClassWeaponShowcase';
 import type { CharacterClassDefinition } from './types';
 
 /**
@@ -368,38 +369,6 @@ export const AssassinClass: CharacterClassDefinition = {
       hasCape: false,
     });
 
-    const makeBlade = (mirror: number) => {
-      const bladeGroup = new THREE.Group();
-      bladeGroup.position.set(mirror * 0.04, -0.45, 0.12);
-
-      const handle = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.032, 0.032, 0.32, 6),
-        new THREE.MeshStandardMaterial({ color: 0x1e1e2c, metalness: 0.8, roughness: 0.2 }),
-      );
-      handle.rotation.x = Math.PI / 2;
-
-      const blade = new THREE.Mesh(
-        new THREE.BoxGeometry(0.055, 0.14, 1.25),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2e63).multiplyScalar(2.4) }),
-      );
-      blade.position.z = 0.72;
-
-      const edge = new THREE.Mesh(
-        new THREE.ConeGeometry(0.08, 0.32, 4),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffffff).multiplyScalar(2.6) }),
-      );
-      edge.rotation.x = Math.PI / 2;
-      edge.position.z = 1.48;
-
-      bladeGroup.add(handle, blade, edge);
-      return bladeGroup;
-    };
-
-    const rightBlade = makeBlade(1);
-    const leftBlade = makeBlade(-1);
-    rig.weaponGroup.add(rightBlade);
-    rig.leftArm.add(leftBlade);
-
     const scarf = new THREE.Mesh(
       new THREE.TorusGeometry(0.19, 0.05, 8, 16),
       new THREE.MeshStandardMaterial({ color: 0xd90429, roughness: 0.5 }),
@@ -408,10 +377,10 @@ export const AssassinClass: CharacterClassDefinition = {
     scarf.position.y = 1.62;
     rig.bodyGroup.add(scarf);
 
+    // 雙側緋夜紅蓮妖刃 ＋ 熾紅電漿刃氣套殼 ＋ 斬氣環 ＋ 交叉殺意雙光環 ＋ 飛舞火塵
+    const bundle = attachAssassinOrnateVFX(rig.bodyGroup);
     rig.updateCustom = (time: number) => {
-      const pulse = 1 + Math.sin(time * 8) * 0.06;
-      rightBlade.scale.set(1, pulse, 1);
-      leftBlade.scale.set(1, pulse, 1);
+      bundle.update(time, false);
     };
 
     return rig;

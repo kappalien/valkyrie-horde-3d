@@ -6,6 +6,7 @@ import {
   VRMAnimationLoaderPlugin,
   type VRMAnimation,
 } from '@pixiv/three-vrm-animation';
+import { attachClassShowcaseVFX } from './ClassWeaponShowcase';
 import type { CharacterModelRig, CharacterPoseState } from './types';
 
 let cachedBattleReadyAnim: Promise<VRMAnimation | null> | null = null;
@@ -162,169 +163,6 @@ class CustomModelStoreImpl {
 
 export const CustomModelStore = new CustomModelStoreImpl();
 
-/** 建立精緻法師浮空星辰魔導杖（含新月托架、旋轉稜晶、雙層細光環與 3 顆環繞星塵） */
-function buildOrnateMageStaff(): { group: THREE.Group; animate: (time: number, casting: boolean) => void } {
-  const group = new THREE.Group();
-
-  // 典雅銀紫杖身（長度適中 1.48m，杖頭精準落於角色肩頭平齊高度，完整入鏡不壓標題）
-  const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.019, 1.48, 10),
-    new THREE.MeshStandardMaterial({
-      color: 0xd8c8ff,
-      metalness: 0.78,
-      roughness: 0.22,
-      emissive: 0x3b1d78,
-      emissiveIntensity: 0.45,
-    }),
-  );
-  pole.position.y = -0.14;
-
-  // 杖底尖錐與中段金環裝飾
-  const tipBottom = new THREE.Mesh(
-    new THREE.ConeGeometry(0.032, 0.15, 6),
-    new THREE.MeshStandardMaterial({ color: 0xffd166, metalness: 0.85, roughness: 0.2 }),
-  );
-  tipBottom.rotation.x = Math.PI;
-  tipBottom.position.y = -0.94;
-
-  const collar = new THREE.Mesh(
-    new THREE.TorusGeometry(0.052, 0.013, 8, 16),
-    new THREE.MeshStandardMaterial({ color: 0xffd166, metalness: 0.85, roughness: 0.2 }),
-  );
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 0.56;
-
-  // 杖頂新月法環托架
-  const cradle = new THREE.Mesh(
-    new THREE.TorusGeometry(0.2, 0.02, 8, 24, Math.PI * 1.35),
-    new THREE.MeshStandardMaterial({
-      color: 0xffe08a,
-      emissive: 0x8b6dff,
-      emissiveIntensity: 0.55,
-      metalness: 0.8,
-      roughness: 0.2,
-    }),
-  );
-  cradle.position.y = 0.72;
-  cradle.rotation.z = -Math.PI * 0.18;
-
-  // 懸浮核心星辰稜晶（適度 HDR 1.55x，清晰發光不糊成白球）
-  const crystal = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.135, 0),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xa682ff).multiplyScalar(1.65) }),
-  );
-  crystal.position.y = 0.74;
-
-  // 雙層反向旋轉細緻魔導光環
-  const haloOuter = new THREE.Mesh(
-    new THREE.TorusGeometry(0.26, 0.014, 8, 28),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4beeff).multiplyScalar(1.55) }),
-  );
-  haloOuter.position.y = 0.74;
-
-  const haloInner = new THREE.Mesh(
-    new THREE.TorusGeometry(0.175, 0.011, 8, 24),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff79c6).multiplyScalar(1.5) }),
-  );
-  haloInner.position.y = 0.74;
-
-  // 3 顆環繞杖頂飛舞的微型星光粒子
-  const moteGeo = new THREE.OctahedronGeometry(0.034, 0);
-  const moteMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x7ef9ff).multiplyScalar(1.75),
-  });
-  const motes: THREE.Mesh[] = [];
-  for (let i = 0; i < 3; i++) {
-    const m = new THREE.Mesh(moteGeo, moteMat);
-    group.add(m);
-    motes.push(m);
-  }
-
-  group.add(pole, tipBottom, collar, cradle, crystal, haloOuter, haloInner);
-
-  const animate = (time: number, casting: boolean): void => {
-    const speed = casting ? 3.2 : 1.0;
-    crystal.rotation.y += 0.04 * speed;
-    crystal.rotation.x = Math.sin(time * 2.4) * 0.28;
-    crystal.position.y = 0.74 + Math.sin(time * 3.6) * 0.032;
-
-    haloOuter.rotation.x = time * 1.4 * (casting ? 2.2 : 1);
-    haloOuter.rotation.y = time * 1.1 * (casting ? 2.2 : 1);
-    haloInner.rotation.y = -time * 1.9 * (casting ? 2.2 : 1);
-    haloInner.rotation.z = time * 1.5;
-
-    for (let i = 0; i < motes.length; i++) {
-      const a = time * (2.6 * speed) + (i * Math.PI * 2) / 3;
-      const r = casting ? 0.34 : 0.25;
-      motes[i].position.set(
-        Math.cos(a) * r,
-        0.74 + Math.sin(a * 1.7 + i) * 0.13,
-        Math.sin(a) * r,
-      );
-      motes[i].rotation.y = a * 2;
-    }
-  };
-
-  return { group, animate };
-}
-
-/** 建立弓箭手／刺客手部發光武器物件 */
-function buildClassWeaponForHand(
-  classId: string,
-  hand: 'left' | 'right',
-): { object: THREE.Object3D; animate?: (time: number) => void } | null {
-  if (classId === 'archer' && hand === 'left') {
-    const bow = new THREE.Group();
-    const arc = new THREE.Mesh(
-      new THREE.TorusGeometry(0.76, 0.04, 8, 22, Math.PI * 1.05),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x2de2a8).multiplyScalar(2.2) }),
-    );
-    arc.rotation.z = -Math.PI * 0.52;
-    arc.rotation.y = Math.PI * 0.5;
-    const str = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.009, 0.009, 1.48, 4),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe6fff8).multiplyScalar(2.3) }),
-    );
-    str.position.z = -0.08;
-    bow.add(arc, str);
-    return {
-      object: bow,
-      animate: (time: number) => {
-        arc.scale.setScalar(1 + Math.sin(time * 4) * 0.035);
-      },
-    };
-  }
-
-  if (classId === 'assassin') {
-    const bladeGroup = new THREE.Group();
-    const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.028, 0.28, 6),
-      new THREE.MeshStandardMaterial({ color: 0x1e1e2c, metalness: 0.8, roughness: 0.2 }),
-    );
-    handle.rotation.x = Math.PI / 2;
-    const blade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.052, 0.13, 1.18),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2e63).multiplyScalar(2.5) }),
-    );
-    blade.position.z = 0.66;
-    const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.075, 0.3, 4),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffffff).multiplyScalar(2.6) }),
-    );
-    tip.rotation.x = Math.PI / 2;
-    tip.position.z = 1.38;
-    bladeGroup.add(handle, blade, tip);
-    return {
-      object: bladeGroup,
-      animate: (time: number) => {
-        bladeGroup.scale.set(1, 1 + Math.sin(time * 8) * 0.06, 1);
-      },
-    };
-  }
-
-  return null;
-}
-
 /**
  * 載入外部 .vrm 或 .glb 模型並封裝成統一的 CharacterModelRig
  * - .vrm：採用方案一「標準 VRMHumanoid 程式化骨架動作驅動 + 表情聯動 + 自動眨眼 + SpringBone 物理 + 手部武器掛載」
@@ -414,73 +252,15 @@ export async function loadExternalCharacterRig(
 
     bodyGroup.add(vrm.scene);
 
-    // 【關鍵修正】
-    // 1. 弓箭手／刺客武器掛載於真實渲染手骨並以真實 worldScale 反向補償
-    // 2. 法師採用「跟手浮空星辰魔導杖」掛於 bodyGroup（100% 不受各款 VRM 手骨旋轉與縮放差異影響！）
-    const customAnimators: Array<(time: number, casting: boolean) => void> = [];
-    const worldScaleVec = new THREE.Vector3();
-
+    // 統一掛載三職業專屬華麗浮空武器與光環 VFX（法師星辰魔導杖／弓箭手月影星弓搭箭／刺客紅蓮雙妖刃）
+    // 掛於 bodyGroup 並追蹤雙手世界座標，100% 不受各款 .vrm 手骨旋轉與縮放差異影響！
     const rHand =
       vrm.humanoid?.getRawBoneNode('rightHand') ?? vrm.humanoid?.getNormalizedBoneNode('rightHand');
     const lHand =
       vrm.humanoid?.getRawBoneNode('leftHand') ?? vrm.humanoid?.getNormalizedBoneNode('leftHand');
-    const rWeapon = buildClassWeaponForHand(classId, 'right');
-    const lWeapon = buildClassWeaponForHand(classId, 'left');
-
-    if (rHand && rWeapon) {
-      rHand.getWorldScale(worldScaleVec);
-      const inv = worldScaleVec.x > 0.001 ? 1 / worldScaleVec.x : 1 / scale;
-      rWeapon.object.scale.setScalar(inv);
-      rHand.add(rWeapon.object);
-      if (rWeapon.animate) customAnimators.push((t) => rWeapon.animate!(t));
-    }
-    if (lHand && lWeapon) {
-      lHand.getWorldScale(worldScaleVec);
-      const inv = worldScaleVec.x > 0.001 ? 1 / worldScaleVec.x : 1 / scale;
-      lWeapon.object.scale.setScalar(inv);
-      lHand.add(lWeapon.object);
-      if (lWeapon.animate) customAnimators.push((t) => lWeapon.animate!(t));
-    }
-
-    // 法師專屬：跟手浮空星辰魔導杖 + 身後旋轉星輝光環（掛於 bodyGroup 保證永不穿模、永不擋臉）
-    if (classId === 'mage') {
-      const mageStaff = buildOrnateMageStaff();
-      mageStaff.group.position.set(-0.52, 0.96, 0.24);
-      mageStaff.group.rotation.set(0.08, 0, 0.12);
-      bodyGroup.add(mageStaff.group);
-
-      const backHalo = new THREE.Mesh(
-        new THREE.TorusGeometry(0.56, 0.018, 8, 36),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9b7bff).multiplyScalar(1.45) }),
-      );
-      backHalo.position.set(0, 1.38, -0.36);
-      bodyGroup.add(backHalo);
-
-      const handWorldPos = new THREE.Vector3();
-      const handLocalPos = new THREE.Vector3();
-
-      customAnimators.push((time: number, casting: boolean) => {
-        // 追蹤右手世界位置轉換為 bodyGroup 局部座標，讓法杖自然伴隨右手懸浮立姿！
-        if (rHand) {
-          rHand.getWorldPosition(handWorldPos);
-          handLocalPos.copy(handWorldPos);
-          bodyGroup.worldToLocal(handLocalPos);
-          const targetX = THREE.MathUtils.clamp(handLocalPos.x - 0.14, -0.78, -0.26);
-          const targetY = THREE.MathUtils.clamp(handLocalPos.y + 0.08, 0.72, 1.32) + Math.sin(time * 2.8) * 0.04;
-          const targetZ = THREE.MathUtils.clamp(handLocalPos.z + (casting ? 0.34 : 0.14), -0.1, 0.75);
-          mageStaff.group.position.lerp(new THREE.Vector3(targetX, targetY, targetZ), 0.22);
-        } else {
-          mageStaff.group.position.set(-0.52, 0.96 + Math.sin(time * 2.8) * 0.04, casting ? 0.52 : 0.24);
-        }
-
-        mageStaff.group.rotation.x = casting ? 0.38 : 0.08 + Math.sin(time * 2.0) * 0.04;
-        mageStaff.group.rotation.z = 0.12 + Math.cos(time * 1.8) * 0.03;
-        mageStaff.animate(time, casting);
-
-        backHalo.rotation.z = time * (casting ? 2.6 : 1.1);
-        backHalo.position.y = 1.38 + Math.sin(time * 2.6) * 0.045;
-      });
-    }
+    const weaponBundle = attachClassShowcaseVFX(classId, bodyGroup);
+    const rHandPos = new THREE.Vector3();
+    const lHandPos = new THREE.Vector3();
 
     // 載入「戰鬥準備.vrma」作為首頁 3D 展示與站立待機動作（所有 VRM 女角通用！）
     let vrmMixer: THREE.AnimationMixer | null = null;
@@ -621,12 +401,12 @@ export async function loadExternalCharacterRig(
         expr.setValue('surprised', pose.isHurt ? 0.85 : 0);
       }
 
-      // 5. 更新 VRM SpringBone 物理（頭髮／裙擺自然飄動！）與職業武器發光動畫
+      // 5. 更新 VRM SpringBone 物理（頭髮／裙擺自然飄動！）與職業專屬武器發光特效
       vrm.update(pose.dt);
-      const isCasting = pose.attackTimer > 0 && !pose.isShowcase;
-      for (const animFn of customAnimators) {
-        animFn(pose.time, isCasting);
-      }
+      const isActing = pose.attackTimer > 0 && !pose.isShowcase;
+      const rw = rHand ? rHand.getWorldPosition(rHandPos) : null;
+      const lw = lHand ? lHand.getWorldPosition(lHandPos) : null;
+      weaponBundle.update(pose.time, isActing, rw, lw);
     };
 
     return {
@@ -671,6 +451,9 @@ export async function loadExternalCharacterRig(
   box.setFromObject(model);
   model.position.y -= box.min.y;
   bodyGroup.add(model);
+
+  // 為 GLB 模型同步掛載職業專屬華麗武器與光環 VFX
+  const glbWeaponBundle = attachClassShowcaseVFX(classId, bodyGroup);
 
   // 若 GLB 附帶內建動畫（例如 Mixamo 匯出），自動透過 AnimationMixer 切換播放
   let mixer: THREE.AnimationMixer | null = null;
@@ -730,6 +513,7 @@ export async function loadExternalCharacterRig(
       bodyGroup.position.z *= 0.8;
       bodyGroup.position.y = pose.isMoving ? Math.abs(Math.sin(pose.walkCycle)) * 0.12 : Math.sin(pose.time * 2.5) * 0.03;
     }
+    glbWeaponBundle.update(pose.time, pose.attackTimer > 0 && !pose.isShowcase, null, null);
   };
 
   return {
